@@ -1,0 +1,2169 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>專業籃球電子計分器｜離線單機全螢幕版</title>
+  <style>
+    /* ===================================================================== */
+    /* 1. 設計系統變數與基礎重置（零外部依賴、100% 離線）                    */
+    /* ===================================================================== */
+    :root {
+      --bg-app: #05070b;
+      --bg-bar: #0c1018;
+      --bg-panel: #0e131e;
+      --bg-screen: #04060a;
+      --bg-sub: #080b12;
+      --border-dim: #1e293b;
+      --border-bright: #334155;
+
+      --text-main: #f8fafc;
+      --text-muted: #94a3b8;
+      --text-dim: #64748b;
+
+      /* 球場高對比 LED 色系 */
+      --led-amber: #fbbf24;
+      --led-amber-glow: rgba(251, 191, 36, 0.55);
+      --led-orange: #ff5e1a;
+      --led-orange-glow: rgba(255, 94, 26, 0.6);
+      --led-red: #ff3333;
+      --led-red-glow: rgba(255, 51, 51, 0.72);
+      --led-home: #38bdf8;
+      --led-home-glow: rgba(56, 189, 248, 0.55);
+      --led-guest: #fb7185;
+      --led-guest-glow: rgba(251, 113, 133, 0.55);
+
+      /* 按鈕色系 */
+      --btn-home: #0284c7;
+      --btn-home-hover: #0ea5e9;
+      --btn-guest: #e11d48;
+      --btn-guest-hover: #f43f5e;
+      --btn-green: #059669;
+      --btn-green-hover: #10b981;
+      --btn-amber: #d97706;
+      --btn-amber-hover: #f59e0b;
+      --btn-orange: #ea580c;
+      --btn-orange-hover: #f97316;
+      --btn-red: #dc2626;
+      --btn-red-hover: #ef4444;
+      --btn-dark: #1e293b;
+      --btn-dark-hover: #334155;
+
+      /* 系統離線字體堆疊 */
+      --font-sans: -apple-system, BlinkMacSystemFont, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", Roboto, sans-serif;
+      --font-led: "SF Mono", "Menlo", "Monaco", "Consolas", "Liberation Mono", "Courier New", monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: var(--bg-app);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+
+    button, input {
+      font-family: inherit;
+      border: none;
+      outline: none;
+      color: inherit;
+    }
+
+    button {
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.3em;
+      transition: transform 0.08s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.2s ease;
+    }
+
+    button:active {
+      transform: scale(0.95);
+    }
+
+    /* ===================================================================== */
+    /* 2. 主容器與防誤觸鎖定 / 極大化狀態                                    */
+    /* ===================================================================== */
+    #appShell {
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border: 3px solid transparent;
+      padding-top: env(safe-area-inset-top, 0px);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      padding-left: env(safe-area-inset-left, 0px);
+      padding-right: env(safe-area-inset-right, 0px);
+      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    /* 鎖定模式：完整保留畫面展示，僅半透明停用操作控制區 */
+    body.is-locked .lockable {
+      pointer-events: none !important;
+      opacity: 0.22 !important;
+      filter: grayscale(0.4);
+    }
+    body.is-locked .lockable-input {
+      pointer-events: none !important;
+    }
+
+    /* 極大化精簡工具列（iOS Safari 全螢幕替代模式） */
+    body.compact-mode #topBar {
+      padding: 3px 8px;
+      min-height: 34px;
+    }
+    body.compact-mode .brand-title {
+      display: none !important;
+    }
+
+    /* ===================================================================== */
+    /* 3. 頂部工具列與 iOS 音效解鎖提示條                                    */
+    /* ===================================================================== */
+    #topBar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 6px 10px;
+      background: var(--bg-bar);
+      border-bottom: 1px solid var(--border-dim);
+      z-index: 20;
+    }
+
+    .bar-group {
+      display: flex;
+      align-items: center;
+      gap: clamp(4px, 0.7vw, 8px);
+      min-width: 0;
+    }
+
+    .brand-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 900;
+      font-size: clamp(12px, 1.4vw, 15px);
+      letter-spacing: 0.08em;
+      color: #cbd5e1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-badge {
+      font-size: 10px;
+      font-weight: 800;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #34d399;
+      letter-spacing: 0.04em;
+    }
+
+    .tool-btn {
+      padding: 5px clamp(7px, 1vw, 11px);
+      border-radius: 8px;
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #e2e8f0;
+      font-size: clamp(11px, 1.25vmin, 13px);
+      font-weight: 800;
+      white-space: nowrap;
+      min-height: 30px;
+    }
+    .tool-btn:hover { background: var(--btn-dark-hover); }
+
+    .tool-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .tool-btn.btn-buzzer {
+      background: rgba(245, 158, 11, 0.18);
+      border-color: rgba(245, 158, 11, 0.55);
+      color: #fcd34d;
+    }
+    .tool-btn.btn-buzzer:hover { background: rgba(245, 158, 11, 0.3); }
+
+    .tool-btn.btn-sound-on {
+      color: #34d399;
+      border-color: rgba(52, 211, 153, 0.4);
+    }
+    .tool-btn.btn-sound-off {
+      color: #94a3b8;
+      opacity: 0.85;
+    }
+
+    .tool-btn.btn-active-amber {
+      background: #f59e0b;
+      border-color: #fde68a;
+      color: #090d16;
+    }
+
+    .tool-btn.btn-reset {
+      background: rgba(220, 38, 38, 0.18);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .tool-btn.btn-reset:hover { background: rgba(220, 38, 38, 0.32); }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #64748b;
+      display: inline-block;
+    }
+    .status-dot.on {
+      background: #34d399;
+      box-shadow: 0 0 8px #34d399;
+    }
+
+    /* iOS / iPadOS 音效啟用提示條（點擊後自動收合） */
+    #audioBanner {
+      flex: 0 0 auto;
+      width: 100%;
+      padding: 5px 12px;
+      background: linear-gradient(90deg, #b45309, #d97706, #b45309);
+      color: #fffbeb;
+      font-size: clamp(11px, 1.35vmin, 13px);
+      font-weight: 900;
+      letter-spacing: 0.03em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-bottom: 1px solid #fbbf24;
+      cursor: pointer;
+    }
+    #audioBanner.hidden {
+      display: none !important;
+    }
+
+    /* 窄螢幕隱藏次要文字標籤，保留清晰圖示與核心字樣 */
+    @media (max-width: 680px) {
+      .hide-sm { display: none !important; }
+      .brand-title { display: none !important; }
+      #topBar { padding: 4px 6px; }
+      .tool-btn { padding: 5px 7px; }
+    }
+
+    /* ===================================================================== */
+    /* 4. 核心單畫面 CSS Grid 響應式雙方向佈局                               */
+    /* ===================================================================== */
+    #boardGrid {
+      flex: 1 1 0%;
+      min-height: 0;
+      min-width: 0;
+      display: grid;
+      gap: clamp(6px, 1.1vmin, 12px);
+      padding: clamp(6px, 1.1vmin, 12px);
+      overflow: hidden;
+    }
+
+    /* 橫向模式（iPad 橫拿 / 電腦 / 手機橫拿）：標準球場三欄式 */
+    @media (orientation: landscape) {
+      #boardGrid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.24fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "home-score  clocks      guest-score"
+          "home-btns   clock-ctrl  guest-btns";
+      }
+
+      .clocks-split {
+        flex-direction: column;
+      }
+      .score-btn-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    /* 直向模式（iPhone / iPad 直拿）：上(雙計時) / 中(比分犯規) / 下(大顆操控列) */
+    @media (orientation: portrait) {
+      #boardGrid {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 0.92fr) minmax(0, 1.12fr) auto auto;
+        grid-template-areas:
+          "clocks      clocks"
+          "home-score  guest-score"
+          "home-btns   guest-btns"
+          "clock-ctrl  clock-ctrl";
+      }
+
+      .clocks-split {
+        flex-direction: row;
+      }
+      .main-clock-box {
+        flex: 1.32 1 0%;
+      }
+      .shot-clock-box {
+        flex: 0.92 1 0%;
+      }
+      .score-btn-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    .area-home-score  { grid-area: home-score;  min-height: 0; min-width: 0; }
+    .area-home-btns   { grid-area: home-btns;   min-height: 0; min-width: 0; }
+    .area-guest-score { grid-area: guest-score; min-height: 0; min-width: 0; }
+    .area-guest-btns  { grid-area: guest-btns;  min-height: 0; min-width: 0; }
+    .area-clocks      { grid-area: clocks;      min-height: 0; min-width: 0; }
+    .area-clock-ctrl  { grid-area: clock-ctrl;  min-height: 0; min-width: 0; }
+
+    /* 通用面板卡片 */
+    .panel {
+      background: var(--bg-panel);
+      border: 1.5px solid var(--border-dim);
+      border-radius: 14px;
+      padding: clamp(6px, 1.1vmin, 12px);
+      display: flex;
+      flex-direction: column;
+      gap: clamp(5px, 0.9vmin, 10px);
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+
+    .panel-home  { border-top: 3px solid var(--led-home); }
+    .panel-guest { border-top: 3px solid var(--led-guest); }
+
+    /* ===================================================================== */
+    /* 5. 主客隊區塊（隊名、BONUS、超大 LED 比分、犯規、計分按鍵）           */
+    /* ===================================================================== */
+    .team-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .team-name-input {
+      width: 100%;
+      min-width: 0;
+      background: transparent;
+      font-weight: 900;
+      font-size: clamp(14px, 2.6vmin, 26px);
+      padding: 2px 6px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      text-overflow: ellipsis;
+      transition: background-color 0.15s, border-color 0.15s;
+    }
+    .team-name-input:hover { background: rgba(255, 255, 255, 0.05); }
+    .team-name-input:focus {
+      background: #172033;
+      border-color: currentColor;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .team-name-home  { color: var(--led-home); }
+    .team-name-guest { color: var(--led-guest); }
+
+    .bonus-badge {
+      flex: 0 0 auto;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #dc2626;
+      color: #ffffff;
+      font-size: clamp(10px, 1.3vmin, 13px);
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      box-shadow: 0 0 12px rgba(239, 68, 68, 0.75);
+      animation: pulseBadge 1.1s ease-in-out infinite;
+    }
+    .bonus-badge.hidden { display: none; }
+
+    @keyframes pulseBadge {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.72; transform: scale(0.96); }
+    }
+
+    .led-screen {
+      flex: 1 1 0%;
+      min-height: 0;
+      background: var(--bg-screen);
+      border: 1.5px solid #161f30;
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 6px;
+      box-shadow: inset 0 4px 16px rgba(0, 0, 0, 0.85);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .led-digits {
+      font-family: var(--font-led);
+      font-variant-numeric: tabular-nums;
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 0.92;
+      white-space: nowrap;
+    }
+
+    .score-digits {
+      font-size: clamp(3.2rem, 15.5vmin, 9.6rem);
+    }
+    .led-home {
+      color: var(--led-home);
+      text-shadow: 0 0 26px var(--led-home-glow), 0 0 6px rgba(56, 189, 248, 0.4);
+    }
+    .led-guest {
+      color: var(--led-guest);
+      text-shadow: 0 0 26px var(--led-guest-glow), 0 0 6px rgba(251, 113, 133, 0.4);
+    }
+
+    /* 團隊犯規列 */
+    .fouls-bar {
+      flex: 0 0 auto;
+      background: var(--bg-sub);
+      border: 1px solid var(--border-dim);
+      border-radius: 10px;
+      padding: clamp(4px, 0.7vmin, 8px) clamp(8px, 1.2vmin, 12px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .fouls-label {
+      font-size: clamp(11px, 1.5vmin, 14px);
+      font-weight: 800;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+    }
+    .fouls-ctrl {
+      display: flex;
+      align-items: center;
+      gap: clamp(6px, 1vmin, 12px);
+    }
+    .foul-btn {
+      width: clamp(28px, 4.2vmin, 38px);
+      height: clamp(28px, 4.2vmin, 38px);
+      border-radius: 8px;
+      font-size: clamp(15px, 2vmin, 20px);
+      font-weight: 900;
+    }
+    .foul-btn-minus {
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #cbd5e1;
+    }
+    .foul-btn-plus {
+      background: rgba(220, 38, 38, 0.85);
+      color: #fff;
+    }
+    .foul-btn-plus:hover { background: var(--btn-red-hover); }
+
+    .fouls-count {
+      font-family: var(--font-led);
+      font-variant-numeric: tabular-nums;
+      font-size: clamp(20px, 3.2vmin, 30px);
+      font-weight: 900;
+      color: var(--led-amber);
+      min-width: 1.5ch;
+      text-align: center;
+    }
+    .fouls-count.bonus-on {
+      color: var(--led-red);
+      text-shadow: 0 0 12px var(--led-red-glow);
+    }
+
+    /* 計分按鈕區 (+1 / +2 / +3 / -1) */
+    .score-btn-grid {
+      display: grid;
+      gap: clamp(5px, 0.8vmin, 8px);
+      width: 100%;
+      height: 100%;
+    }
+    .score-btn {
+      min-height: clamp(38px, 6.2vmin, 62px);
+      border-radius: 11px;
+      font-size: clamp(15px, 2.3vmin, 23px);
+      font-weight: 900;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+    }
+    .score-btn-home  { background: var(--btn-home); color: #fff; }
+    .score-btn-home:hover  { background: var(--btn-home-hover); }
+    .score-btn-guest { background: var(--btn-guest); color: #fff; }
+    .score-btn-guest:hover { background: var(--btn-guest-hover); }
+    .score-btn-three { background: var(--btn-green); color: #fff; }
+    .score-btn-three:hover { background: var(--btn-green-hover); }
+    .score-btn-minus {
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #cbd5e1;
+    }
+    .score-btn-minus:hover { background: var(--btn-dark-hover); }
+
+    /* ===================================================================== */
+    /* 6. 中央雙計時器區塊（節次、球權、主計時、24秒計時與連動開關）         */
+    /* ===================================================================== */
+    .meta-bar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .period-box {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-screen);
+      border: 1px solid var(--border-dim);
+      border-radius: 9px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .period-step {
+      width: clamp(24px, 3.2vmin, 32px);
+      height: clamp(24px, 3.2vmin, 32px);
+      border-radius: 6px;
+      background: var(--btn-dark);
+      color: #cbd5e1;
+      font-weight: 900;
+      font-size: 14px;
+    }
+    .period-badge {
+      padding: 0 clamp(8px, 1.3vmin, 14px);
+      height: clamp(24px, 3.2vmin, 32px);
+      background: transparent;
+      font-family: var(--font-led);
+      font-size: clamp(14px, 2.2vmin, 20px);
+      font-weight: 900;
+      color: #34d399;
+      letter-spacing: 0.05em;
+    }
+
+    .poss-btn {
+      background: var(--bg-screen);
+      border: 1px solid var(--border-dim);
+      border-radius: 9px;
+      padding: 4px clamp(8px, 1.3vmin, 14px);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .poss-btn:hover { background: #131b2c; }
+    .poss-arrow {
+      font-size: clamp(13px, 2vmin, 18px);
+      color: #334155;
+      transition: color 0.15s, text-shadow 0.15s;
+    }
+    .poss-arrow.active {
+      color: var(--led-amber);
+      text-shadow: 0 0 12px var(--led-amber-glow);
+    }
+    .poss-text {
+      font-size: clamp(11px, 1.4vmin, 13px);
+      font-weight: 800;
+      color: var(--text-muted);
+    }
+
+    .clocks-split {
+      flex: 1 1 0%;
+      min-height: 0;
+      display: flex;
+      gap: clamp(6px, 1vmin, 10px);
+    }
+
+    .clock-box {
+      flex: 1 1 0%;
+      min-height: 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      border-radius: 12px;
+      border: 2px solid transparent;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    .clock-sub-header {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding: 0 2px;
+    }
+    .clock-title {
+      font-size: clamp(11px, 1.45vmin, 13px);
+      font-weight: 800;
+      color: var(--text-muted);
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+    }
+    .clock-status-pill {
+      font-size: clamp(10px, 1.2vmin, 11px);
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      color: var(--text-dim);
+      white-space: nowrap;
+    }
+    .clock-status-pill.running { color: #34d399; }
+
+    /* 主計時點擊按鈕屏幕 */
+    .main-clock-screen {
+      width: 100%;
+      flex: 1 1 0%;
+      min-height: 0;
+      cursor: pointer;
+    }
+    .main-clock-screen:hover {
+      border-color: rgba(251, 191, 36, 0.45);
+    }
+
+    .main-clock-digits {
+      font-size: clamp(2.4rem, 11.2vmin, 6.8rem);
+    }
+    .led-amber {
+      color: var(--led-amber);
+      text-shadow: 0 0 26px var(--led-amber-glow), 0 0 6px rgba(251, 191, 36, 0.35);
+    }
+    .led-red {
+      color: var(--led-red);
+      text-shadow: 0 0 28px var(--led-red-glow), 0 0 8px rgba(255, 51, 51, 0.5);
+    }
+
+    .shot-clock-digits {
+      font-size: clamp(2.3rem, 10vmin, 6rem);
+    }
+    .led-orange {
+      color: var(--led-orange);
+      text-shadow: 0 0 26px var(--led-orange-glow), 0 0 6px rgba(255, 94, 26, 0.4);
+    }
+
+    @media (orientation: portrait) {
+      .score-digits      { font-size: clamp(2.8rem, 15.5vw, 6.8rem); }
+      .main-clock-digits { font-size: clamp(2.2rem, 11.5vw, 5.4rem); }
+      .shot-clock-digits { font-size: clamp(2.1rem, 11vw, 5rem); }
+    }
+
+    .clock-tap-hint {
+      position: absolute;
+      bottom: 4px;
+      right: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #475569;
+      pointer-events: none;
+    }
+
+    /* 連動 Toggle Switch */
+    .link-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      background: var(--bg-screen);
+      border: 1px solid var(--border-dim);
+      border-radius: 999px;
+      padding: 2px 7px;
+      cursor: pointer;
+    }
+    .link-switch span {
+      font-size: clamp(10px, 1.3vmin, 12px);
+      font-weight: 800;
+      color: #cbd5e1;
+      white-space: nowrap;
+    }
+    .link-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .switch-track {
+      width: 28px;
+      height: 15px;
+      border-radius: 999px;
+      background: #334155;
+      position: relative;
+      transition: background-color 0.2s;
+      flex-shrink: 0;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s;
+    }
+    .link-switch input:checked + .switch-track {
+      background: #10b981;
+    }
+    .link-switch input:checked + .switch-track::after {
+      transform: translateX(13px);
+    }
+
+    /* ===================================================================== */
+    /* 7. 雙計時統一操控面板                                                 */
+    /* ===================================================================== */
+    .ctrl-panel {
+      gap: clamp(5px, 0.8vmin, 8px);
+    }
+    .ctrl-row-main {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: clamp(5px, 0.8vmin, 8px);
+    }
+    .ctrl-row-shot {
+      display: grid;
+      grid-template-columns: 1.2fr 1.2fr 0.78fr 0.78fr;
+      gap: clamp(5px, 0.8vmin, 8px);
+    }
+    .ctrl-btn {
+      min-height: clamp(38px, 6vmin, 54px);
+      border-radius: 11px;
+      font-weight: 900;
+      font-size: clamp(13px, 1.9vmin, 18px);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+      padding: 0 6px;
+      white-space: nowrap;
+    }
+    .ctrl-btn-sm {
+      min-height: clamp(34px, 5vmin, 44px);
+      border-radius: 10px;
+      font-weight: 900;
+      font-size: clamp(12px, 1.65vmin, 16px);
+      padding: 0 4px;
+      white-space: nowrap;
+    }
+    .btn-start { background: var(--btn-green); color: #fff; }
+    .btn-start:hover { background: var(--btn-green-hover); }
+    .btn-pause { background: var(--btn-amber); color: #fff; }
+    .btn-pause:hover { background: var(--btn-amber-hover); }
+
+    .btn-shot-start {
+      background: var(--btn-dark);
+      border: 1.5px solid rgba(52, 211, 153, 0.5);
+      color: #34d399;
+    }
+    .btn-shot-pause {
+      background: rgba(217, 119, 6, 0.25);
+      border: 1.5px solid rgba(251, 191, 36, 0.65);
+      color: #fcd34d;
+    }
+    .btn-reset-24 { background: var(--btn-red); color: #fff; }
+    .btn-reset-24:hover { background: var(--btn-red-hover); }
+    .btn-reset-14 { background: var(--btn-orange); color: #fff; }
+    .btn-reset-14:hover { background: var(--btn-orange-hover); }
+    .btn-nudge {
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #e2e8f0;
+    }
+    .btn-nudge:hover { background: var(--btn-dark-hover); }
+
+    /* ===================================================================== */
+    /* 8. 歸零響鈴紅色視覺閃爍動畫                                           */
+    /* ===================================================================== */
+    @keyframes alarmFlashRed {
+      0%, 100% {
+        border-color: #ff2a2a !important;
+        box-shadow: 0 0 0 3px rgba(255, 42, 42, 0.92), 0 0 40px rgba(255, 42, 42, 0.8), inset 0 0 28px rgba(255, 42, 42, 0.28);
+      }
+      50% {
+        border-color: #7f1d1d !important;
+        box-shadow: 0 0 0 1px rgba(127, 29, 29, 0.35), 0 0 8px rgba(255, 42, 42, 0.2);
+      }
+    }
+    .alarm-flash {
+      animation: alarmFlashRed 0.26s ease-in-out infinite;
+    }
+
+    /* ===================================================================== */
+    /* 9. 浮動視窗（時間設定 & 重置確認）與 Toast 提示                       */
+    /* ===================================================================== */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(2, 6, 14, 0.78);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 430px;
+      max-height: 92dvh;
+      overflow-y: auto;
+      background: #101726;
+      border: 1.5px solid #334155;
+      border-radius: 18px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+    }
+
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .modal-title {
+      font-size: 18px;
+      font-weight: 900;
+      color: #fff;
+    }
+    .modal-close {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: var(--btn-dark);
+      color: #cbd5e1;
+      font-size: 16px;
+      font-weight: 900;
+    }
+
+    .sec-label {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+      letter-spacing: 0.04em;
+    }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .preset-btn {
+      padding: 11px 6px;
+      border-radius: 11px;
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #fff;
+      font-family: var(--font-led);
+      font-size: 15px;
+      font-weight: 800;
+    }
+    .preset-btn:hover { background: var(--btn-dark-hover); }
+    .preset-btn.ot {
+      background: rgba(245, 158, 11, 0.16);
+      border-color: rgba(245, 158, 11, 0.45);
+      color: #fcd34d;
+    }
+
+    .custom-time-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .time-input-wrap {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--bg-screen);
+      border: 1.5px solid var(--border-bright);
+      border-radius: 11px;
+      padding: 8px 10px;
+    }
+    .time-input-wrap input {
+      width: 100%;
+      background: transparent;
+      text-align: center;
+      font-family: var(--font-led);
+      font-size: 20px;
+      font-weight: 900;
+      color: #fff;
+    }
+    .time-input-wrap span {
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--text-muted);
+    }
+    .apply-btn {
+      padding: 11px 16px;
+      border-radius: 11px;
+      background: var(--btn-home);
+      color: #fff;
+      font-weight: 900;
+      font-size: 14px;
+      white-space: nowrap;
+    }
+    .apply-btn:hover { background: var(--btn-home-hover); }
+
+    .nudge-box {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      background: var(--bg-sub);
+      border: 1px solid var(--border-dim);
+      border-radius: 12px;
+      padding: 10px;
+    }
+    .nudge-col {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .nudge-pair {
+      display: flex;
+      gap: 6px;
+      width: 100%;
+    }
+    .nudge-pair button {
+      flex: 1;
+      padding: 8px 4px;
+      border-radius: 8px;
+      background: var(--btn-dark);
+      border: 1px solid var(--border-bright);
+      color: #fff;
+      font-weight: 800;
+      font-size: 13px;
+    }
+
+    .modal-footer-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-dim);
+    }
+    .modal-action-btn {
+      padding: 11px 8px;
+      border-radius: 11px;
+      font-weight: 800;
+      font-size: 13px;
+    }
+
+    .shortcut-hint {
+      font-size: 11px;
+      color: var(--text-dim);
+      background: var(--bg-sub);
+      border: 1px solid var(--border-dim);
+      border-radius: 10px;
+      padding: 8px 10px;
+      line-height: 1.6;
+    }
+    .shortcut-hint kbd {
+      background: #1e293b;
+      border: 1px solid #475569;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: var(--font-led);
+      font-size: 11px;
+      color: #f8fafc;
+    }
+
+    /* Toast 提示 */
+    #toastBox {
+      position: fixed;
+      top: 48px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 90;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: min(92vw, 360px);
+    }
+    .toast-item {
+      padding: 7px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 800;
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.55);
+      border: 1px solid #475569;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      opacity: 0;
+      transform: translateY(-8px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+      text-align: center;
+    }
+    .toast-item.show { opacity: 1; transform: translateY(0); }
+    .toast-item.danger { background: rgba(220, 38, 38, 0.96); border-color: #f87171; color: #fff; }
+    .toast-item.warning { background: rgba(245, 158, 11, 0.96); border-color: #fde68a; color: #090d16; }
+
+    /* 移除數字輸入上下箭頭 */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] { -moz-appearance: textfield; }
+  </style>
+</head>
+<body>
+  <div id="appShell">
+
+    <!-- Toast 輕量訊息容器 -->
+    <div id="toastBox" aria-live="polite"></div>
+
+    <!-- =================================================================== -->
+    <!-- 頂部精簡工具列                                                      -->
+    <!-- =================================================================== -->
+    <header id="topBar">
+      <!-- 左側：設定時間 & 重置 -->
+      <div class="bar-group">
+        <button type="button" class="tool-btn lockable" onclick="openSettingsModal()" title="設定時間與微調">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>設定<span class="hide-sm">時間</span></span>
+        </button>
+
+        <button type="button" class="tool-btn btn-reset lockable" onclick="openResetModal()" title="重置整場比賽">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>重置</span>
+        </button>
+
+        <button type="button" class="tool-btn btn-buzzer" onclick="triggerManualBuzzer()" title="手動鳴笛 / 測試音量 (快捷鍵 B)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span>鳴笛</span>
+        </button>
+      </div>
+
+      <!-- 中央標題 -->
+      <div class="brand-title">
+        <span>籃球電子計分板</span>
+        <span class="brand-badge">離線單機</span>
+      </div>
+
+      <!-- 右側：音效、常亮、鎖定、全螢幕 -->
+      <div class="bar-group">
+        <button id="btnMute" type="button" class="tool-btn btn-sound-on" onclick="toggleMute()" title="切換音效 / 靜音">
+          <span id="muteIcon"></span>
+          <span id="muteText" class="hide-sm">音效</span>
+        </button>
+
+        <button id="btnWake" type="button" class="tool-btn" onclick="toggleWakeLock()" title="防止螢幕自動休眠">
+          <span>常亮</span>
+          <span id="wakeDot" class="status-dot"></span>
+        </button>
+
+        <button id="btnLock" type="button" class="tool-btn" onclick="toggleLock()" title="防誤觸鎖定（展示模式）">
+          <span id="lockIcon"></span>
+          <span id="lockText">鎖定</span>
+        </button>
+
+        <button id="btnFullscreen" type="button" class="tool-btn" onclick="toggleFullscreen()" title="切換全螢幕">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+          <span id="fsText" class="hide-sm">全螢幕</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- iOS / iPadOS 音效解鎖提示條 -->
+    <button id="audioBanner" type="button" onclick="handleAudioBannerClick()">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+      <span>點此啟用音效（確保 iPhone / iPad 倒數歸零自動響鈴）</span>
+    </button>
+
+    <!-- =================================================================== -->
+    <!-- 主計分板單畫面網格（橫向三欄 / 直向三層，零捲動）                   -->
+    <!-- =================================================================== -->
+    <main id="boardGrid">
+
+      <!-- ==================== 主隊資訊與比分 ==================== -->
+      <section class="area-home-score panel panel-home">
+        <div class="team-header">
+          <input id="homeNameInput" type="text" value="主隊 HOME" aria-label="主隊名稱"
+            class="team-name-input team-name-home lockable-input" onchange="updateTeamName('home', this.value)" />
+          <span id="homeBonus" class="bonus-badge hidden">BONUS</span>
+        </div>
+
+        <div class="led-screen">
+          <div id="homeScoreDisplay" class="led-digits score-digits led-home">0</div>
+        </div>
+
+        <div class="fouls-bar">
+          <span class="fouls-label">團隊犯規</span>
+          <div class="fouls-ctrl">
+            <button type="button" class="foul-btn foul-btn-minus lockable" onclick="adjustFouls('home', -1)" aria-label="主隊犯規減一">−</button>
+            <span id="homeFoulsDisplay" class="fouls-count">0</span>
+            <button type="button" class="foul-btn foul-btn-plus lockable" onclick="adjustFouls('home', 1)" aria-label="主隊犯規加一">+</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 主隊計分按鈕 ==================== -->
+      <section class="area-home-btns panel lockable">
+        <div class="score-btn-grid">
+          <button type="button" class="score-btn score-btn-home" onclick="adjustScore('home', 1)">+1</button>
+          <button type="button" class="score-btn score-btn-home" onclick="adjustScore('home', 2)">+2</button>
+          <button type="button" class="score-btn score-btn-three" onclick="adjustScore('home', 3)">+3</button>
+          <button type="button" class="score-btn score-btn-minus" onclick="adjustScore('home', -1)">−1</button>
+        </div>
+      </section>
+
+      <!-- ==================== 中央雙計時核心 ==================== -->
+      <section class="area-clocks panel">
+        <!-- 節次與球權列 -->
+        <div class="meta-bar">
+          <div class="period-box lockable">
+            <button type="button" class="period-step" onclick="changePeriod(-1)" aria-label="上一節">‹</button>
+            <button id="periodDisplay" type="button" class="period-badge" onclick="changePeriod(1)" title="點擊切換節次">Q1</button>
+            <button type="button" class="period-step" onclick="changePeriod(1)" aria-label="下一節">›</button>
+          </div>
+
+          <button type="button" class="poss-btn lockable" onclick="togglePossession()" title="點擊切換球權方向">
+            <span id="possLeft" class="poss-arrow active">◀</span>
+            <span class="poss-text">球權</span>
+            <span id="possRight" class="poss-arrow">▶</span>
+          </button>
+        </div>
+
+        <!-- 主計時 + 24 秒雙計時區 -->
+        <div class="clocks-split">
+          <!-- 主計時器 -->
+          <div id="mainClockBox" class="clock-box main-clock-box">
+            <div class="clock-sub-header">
+              <span class="clock-title">比賽時間</span>
+              <span id="mainStatusText" class="clock-status-pill">已暫停</span>
+            </div>
+            <button type="button" class="led-screen main-clock-screen lockable-input" onclick="openSettingsModal()" title="點擊設定比賽時間">
+              <div id="mainClockDisplay" class="led-digits main-clock-digits led-amber">10:00</div>
+              <span class="clock-tap-hint">點擊設定</span>
+            </button>
+          </div>
+
+          <!-- 24 秒進攻計時器 -->
+          <div id="shotClockBox" class="clock-box shot-clock-box">
+            <div class="clock-sub-header">
+              <span class="clock-title">24 秒進攻</span>
+              <label class="link-switch lockable" title="開啟時主計時開始/暫停會同步控制 24 秒">
+                <span>主計時連動</span>
+                <input id="linkToggle" type="checkbox" checked onchange="toggleLink(this.checked)" />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+            <div class="led-screen">
+              <div id="shotClockDisplay" class="led-digits shot-clock-digits led-orange">24</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 雙計時統一操控列 ==================== -->
+      <section class="area-clock-ctrl panel ctrl-panel lockable">
+        <div class="ctrl-row-main">
+          <button id="btnMainToggle" type="button" class="ctrl-btn btn-start" onclick="toggleMainClock()">▶ 開始計時</button>
+          <button id="btnShotToggle" type="button" class="ctrl-btn btn-shot-start" onclick="toggleShotClock()">24s 開始</button>
+        </div>
+        <div class="ctrl-row-shot">
+          <button type="button" class="ctrl-btn-sm btn-reset-24" onclick="resetShotClock(24)" title="快捷鍵 R">24 秒</button>
+          <button type="button" class="ctrl-btn-sm btn-reset-14" onclick="resetShotClock(14)" title="快捷鍵 E">14 秒</button>
+          <button type="button" class="ctrl-btn-sm btn-nudge" onclick="nudgeShotClock(-1)">−1s</button>
+          <button type="button" class="ctrl-btn-sm btn-nudge" onclick="nudgeShotClock(1)">+1s</button>
+        </div>
+      </section>
+
+      <!-- ==================== 客隊資訊與比分 ==================== -->
+      <section class="area-guest-score panel panel-guest">
+        <div class="team-header">
+          <input id="guestNameInput" type="text" value="客隊 GUEST" aria-label="客隊名稱"
+            class="team-name-input team-name-guest lockable-input" onchange="updateTeamName('guest', this.value)" />
+          <span id="guestBonus" class="bonus-badge hidden">BONUS</span>
+        </div>
+
+        <div class="led-screen">
+          <div id="guestScoreDisplay" class="led-digits score-digits led-guest">0</div>
+        </div>
+
+        <div class="fouls-bar">
+          <span class="fouls-label">團隊犯規</span>
+          <div class="fouls-ctrl">
+            <button type="button" class="foul-btn foul-btn-minus lockable" onclick="adjustFouls('guest', -1)" aria-label="客隊犯規減一">−</button>
+            <span id="guestFoulsDisplay" class="fouls-count">0</span>
+            <button type="button" class="foul-btn foul-btn-plus lockable" onclick="adjustFouls('guest', 1)" aria-label="客隊犯規加一">+</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== 客隊計分按鈕 ==================== -->
+      <section class="area-guest-btns panel lockable">
+        <div class="score-btn-grid">
+          <button type="button" class="score-btn score-btn-guest" onclick="adjustScore('guest', 1)">+1</button>
+          <button type="button" class="score-btn score-btn-guest" onclick="adjustScore('guest', 2)">+2</button>
+          <button type="button" class="score-btn score-btn-three" onclick="adjustScore('guest', 3)">+3</button>
+          <button type="button" class="score-btn score-btn-minus" onclick="adjustScore('guest', -1)">−1</button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- 浮動視窗 1：時間設定與微調                                          -->
+    <!-- =================================================================== -->
+    <div id="settingsModal" class="modal-backdrop" onclick="handleBackdropClose(event, 'settingsModal')">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 class="modal-title">時間設定與微調</h2>
+          <button type="button" class="modal-close" onclick="closeModal('settingsModal')" aria-label="關閉">✕</button>
+        </div>
+
+        <div>
+          <div class="sec-label">快速預設比賽時間</div>
+          <div class="preset-grid">
+            <button type="button" class="preset-btn" onclick="applyPresetTime(12, 0)">12:00</button>
+            <button type="button" class="preset-btn" onclick="applyPresetTime(10, 0)">10:00</button>
+            <button type="button" class="preset-btn ot" onclick="applyPresetTime(5, 0)">5:00 OT</button>
+          </div>
+        </div>
+
+        <div>
+          <div class="sec-label">自訂分與秒</div>
+          <div class="custom-time-row">
+            <div class="time-input-wrap">
+              <input id="inputMins" type="number" min="0" max="99" value="10" inputmode="numeric" />
+              <span>分</span>
+            </div>
+            <span style="font-family:var(--font-led);font-weight:900;color:#64748b;">:</span>
+            <div class="time-input-wrap">
+              <input id="inputSecs" type="number" min="0" max="59" value="0" inputmode="numeric" />
+              <span>秒</span>
+            </div>
+            <button type="button" class="apply-btn" onclick="applyCustomTime()">套用</button>
+          </div>
+        </div>
+
+        <div class="nudge-box">
+          <div class="nudge-col">
+            <span class="sec-label" style="margin:0;">主時間微調</span>
+            <div class="nudge-pair">
+              <button type="button" onclick="nudgeMainClock(-1)">−1 秒</button>
+              <button type="button" onclick="nudgeMainClock(1)">+1 秒</button>
+            </div>
+          </div>
+          <div class="nudge-col">
+            <span class="sec-label" style="margin:0;">24 秒微調</span>
+            <div class="nudge-pair">
+              <button type="button" onclick="nudgeShotClock(-1)">−1 秒</button>
+              <button type="button" onclick="nudgeShotClock(1)">+1 秒</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer-grid">
+          <button type="button" class="modal-action-btn" style="background:var(--btn-dark);border:1px solid var(--border-bright);color:#f8fafc;" onclick="resetCurrentPeriodTime()">重置本節時間</button>
+          <button type="button" class="modal-action-btn" style="background:rgba(217,119,6,0.2);border:1px solid rgba(245,158,11,0.45);color:#fcd34d;" onclick="clearBothFouls()">清除雙方犯規</button>
+        </div>
+
+        <div class="shortcut-hint">
+          電腦快捷鍵：<kbd>Space</kbd> 主計時開始/暫停　<kbd>R</kbd> 重置24秒　<kbd>E</kbd> 重置14秒　<kbd>B</kbd> 手動鳴笛
+        </div>
+      </div>
+    </div>
+
+    <!-- =================================================================== -->
+    <!-- 浮動視窗 2：重置整場比賽二次確認（防誤觸）                          -->
+    <!-- =================================================================== -->
+    <div id="resetModal" class="modal-backdrop" onclick="handleBackdropClose(event, 'resetModal')">
+      <div class="modal-card" style="max-width:360px;">
+        <div class="modal-head">
+          <h2 class="modal-title" style="color:#fca5a5;">確定要重置整場比賽？</h2>
+          <button type="button" class="modal-close" onclick="closeModal('resetModal')" aria-label="關閉">✕</button>
+        </div>
+        <p style="font-size:14px;color:#cbd5e1;line-height:1.6;">
+          這將會把雙方分數、團隊犯規歸零，節次回到 Q1，並將主計時與 24 秒進攻計時恢復為預設時間。隊名設定將會保留。
+        </p>
+        <div class="modal-footer-grid" style="border-top:none;padding-top:4px;">
+          <button type="button" class="modal-action-btn" style="background:var(--btn-dark);color:#e2e8f0;" onclick="closeModal('resetModal')">取消</button>
+          <button type="button" class="modal-action-btn" style="background:var(--btn-red);color:#fff;" onclick="confirmResetMatch()">確定重置比賽</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ======================================================================
+      // 1. 常數、SVG 圖示與核心狀態
+      // ======================================================================
+      const STORAGE_KEY = 'basketball_scoreboard_offline_v1';
+      const PERIODS = ['Q1', 'Q2', 'Q3', 'Q4', 'OT'];
+
+      const ICON_SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+      const ICON_SOUND_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>';
+      const ICON_UNLOCKED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>';
+      const ICON_LOCKED = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>';
+
+      const state = {
+        configuredMainMs: 10 * 60 * 1000,
+        mainBaseMs: 10 * 60 * 1000,
+        mainRunning: false,
+        mainStartPerf: 0,
+
+        shotBaseMs: 24 * 1000,
+        shotRunning: false,
+        shotStartPerf: 0,
+
+        isLinked: true,
+        periodIndex: 0,
+        homeName: '主隊 HOME',
+        guestName: '客隊 GUEST',
+        homeScore: 0,
+        guestScore: 0,
+        homeFouls: 0,
+        guestFouls: 0,
+        possession: 'HOME',
+
+        isMuted: false,
+        isLocked: false,
+        isCompactMode: false,
+      };
+
+      const runtime = {
+        audioCtx: null,
+        audioUnlocked: false,
+        wakeLock: null,
+        wakeDesired: false,
+        lastSavedPerf: 0,
+        mainFlashTimer: null,
+        shotFlashTimer: null,
+      };
+
+      // 快取 DOM 節點以確保 60fps 渲染流暢
+      const dom = {
+        appShell: document.getElementById('appShell'),
+        audioBanner: document.getElementById('audioBanner'),
+        mainClockBox: document.getElementById('mainClockBox'),
+        shotClockBox: document.getElementById('shotClockBox'),
+        mainClockDisplay: document.getElementById('mainClockDisplay'),
+        shotClockDisplay: document.getElementById('shotClockDisplay'),
+        mainStatusText: document.getElementById('mainStatusText'),
+        btnMainToggle: document.getElementById('btnMainToggle'),
+        btnShotToggle: document.getElementById('btnShotToggle'),
+        linkToggle: document.getElementById('linkToggle'),
+        periodDisplay: document.getElementById('periodDisplay'),
+        possLeft: document.getElementById('possLeft'),
+        possRight: document.getElementById('possRight'),
+        homeNameInput: document.getElementById('homeNameInput'),
+        guestNameInput: document.getElementById('guestNameInput'),
+        homeScoreDisplay: document.getElementById('homeScoreDisplay'),
+        guestScoreDisplay: document.getElementById('guestScoreDisplay'),
+        homeFoulsDisplay: document.getElementById('homeFoulsDisplay'),
+        guestFoulsDisplay: document.getElementById('guestFoulsDisplay'),
+        homeBonus: document.getElementById('homeBonus'),
+        guestBonus: document.getElementById('guestBonus'),
+        btnMute: document.getElementById('btnMute'),
+        muteIcon: document.getElementById('muteIcon'),
+        muteText: document.getElementById('muteText'),
+        wakeDot: document.getElementById('wakeDot'),
+        btnLock: document.getElementById('btnLock'),
+        lockIcon: document.getElementById('lockIcon'),
+        lockText: document.getElementById('lockText'),
+        fsText: document.getElementById('fsText'),
+        inputMins: document.getElementById('inputMins'),
+        inputSecs: document.getElementById('inputSecs'),
+        toastBox: document.getElementById('toastBox'),
+      };
+
+      // ======================================================================
+      // 2. 高精度倒數計算（使用 performance.now()，不漂移）
+      // ======================================================================
+      function getLiveMainMs() {
+        if (!state.mainRunning) return Math.max(0, state.mainBaseMs);
+        return Math.max(0, state.mainBaseMs - (performance.now() - state.mainStartPerf));
+      }
+
+      function getLiveShotMs() {
+        if (!state.shotRunning) return Math.max(0, state.shotBaseMs);
+        return Math.max(0, state.shotBaseMs - (performance.now() - state.shotStartPerf));
+      }
+
+      function formatMainClock(ms) {
+        const clamped = Math.max(0, ms);
+        if (clamped < 60000) {
+          const secs = Math.floor(clamped / 1000);
+          const tenths = Math.floor((clamped % 1000) / 100);
+          return String(secs).padStart(2, '0') + '.' + tenths;
+        }
+        const totalSecs = Math.ceil(clamped / 1000);
+        const mins = Math.floor(totalSecs / 60);
+        const secs = totalSecs % 60;
+        return String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+      }
+
+      function formatShotClock(ms) {
+        const clamped = Math.max(0, ms);
+        if (clamped < 5000) {
+          const secs = Math.floor(clamped / 1000);
+          const tenths = Math.floor((clamped % 1000) / 100);
+          return secs + '.' + tenths;
+        }
+        return String(Math.ceil(clamped / 1000)).padStart(2, '0');
+      }
+
+      // ======================================================================
+      // 3. localStorage 狀態持久化（防重新整理遺失）
+      // ======================================================================
+      function saveState() {
+        try {
+          const payload = {
+            configuredMainMs: state.configuredMainMs,
+            mainBaseMs: Math.round(getLiveMainMs()),
+            shotBaseMs: Math.round(getLiveShotMs()),
+            isLinked: state.isLinked,
+            periodIndex: state.periodIndex,
+            homeName: state.homeName,
+            guestName: state.guestName,
+            homeScore: state.homeScore,
+            guestScore: state.guestScore,
+            homeFouls: state.homeFouls,
+            guestFouls: state.guestFouls,
+            possession: state.possession,
+            isMuted: state.isMuted,
+          };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+        } catch (err) {
+          // 無痕模式或受限環境下忽略儲存錯誤
+        }
+      }
+
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return;
+          const saved = JSON.parse(raw);
+          if (!saved || typeof saved !== 'object') return;
+
+          if (typeof saved.configuredMainMs === 'number' && saved.configuredMainMs > 0) {
+            state.configuredMainMs = saved.configuredMainMs;
+          }
+          if (typeof saved.mainBaseMs === 'number' && saved.mainBaseMs >= 0) {
+            state.mainBaseMs = saved.mainBaseMs;
+          }
+          if (typeof saved.shotBaseMs === 'number' && saved.shotBaseMs >= 0) {
+            state.shotBaseMs = Math.min(24000, saved.shotBaseMs);
+          }
+          if (typeof saved.isLinked === 'boolean') state.isLinked = saved.isLinked;
+          if (typeof saved.periodIndex === 'number') {
+            state.periodIndex = Math.max(0, Math.min(PERIODS.length - 1, saved.periodIndex));
+          }
+          if (typeof saved.homeName === 'string' && saved.homeName.trim()) state.homeName = saved.homeName;
+          if (typeof saved.guestName === 'string' && saved.guestName.trim()) state.guestName = saved.guestName;
+          if (typeof saved.homeScore === 'number') state.homeScore = Math.max(0, saved.homeScore);
+          if (typeof saved.guestScore === 'number') state.guestScore = Math.max(0, saved.guestScore);
+          if (typeof saved.homeFouls === 'number') state.homeFouls = Math.max(0, saved.homeFouls);
+          if (typeof saved.guestFouls === 'number') state.guestFouls = Math.max(0, saved.guestFouls);
+          if (saved.possession === 'HOME' || saved.possession === 'GUEST') state.possession = saved.possession;
+          if (typeof saved.isMuted === 'boolean') state.isMuted = saved.isMuted;
+        } catch (err) {
+          // 忽略損壞的快取
+        }
+      }
+
+      // ======================================================================
+      // 4. Web Audio API 雙重球場響鈴系統 & iOS 音效喚醒
+      // ======================================================================
+      function unlockAudio() {
+        try {
+          if (!runtime.audioCtx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            runtime.audioCtx = new AudioCtx();
+          }
+          if (runtime.audioCtx.state === 'suspended') {
+            runtime.audioCtx.resume();
+          }
+          // 播放靜音緩衝以解鎖 iOS Safari 音訊輸出限制
+          const silentBuf = runtime.audioCtx.createBuffer(1, 1, 22050);
+          const src = runtime.audioCtx.createBufferSource();
+          src.buffer = silentBuf;
+          src.connect(runtime.audioCtx.destination);
+          src.start(0);
+
+          runtime.audioUnlocked = true;
+          dom.audioBanner.classList.add('hidden');
+        } catch (err) {
+          // 忽略音訊解鎖例外
+        }
+      }
+
+      /**
+       * 主時間歸零：低沉渾厚的球場長鳴蜂鳴器（約 1.6 秒）
+       */
+      function playGameHorn() {
+        if (state.isMuted) return;
+        unlockAudio();
+        if (!runtime.audioCtx) return;
+        try {
+          const ctx = runtime.audioCtx;
+          const now = ctx.currentTime;
+          const duration = 1.6;
+
+          const masterGain = ctx.createGain();
+          masterGain.gain.setValueAtTime(0.001, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.45, now + 0.04);
+          masterGain.gain.setValueAtTime(0.45, now + duration - 0.16);
+          masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+          const lowpass = ctx.createBiquadFilter();
+          lowpass.type = 'lowpass';
+          lowpass.frequency.setValueAtTime(1050, now);
+
+          masterGain.connect(lowpass);
+          lowpass.connect(ctx.destination);
+
+          // 多頻率微失諧疊加模擬真實體育館大蜂鳴器
+          const freqs = [132, 136, 264, 270];
+          freqs.forEach(function (f, idx) {
+            const osc = ctx.createOscillator();
+            osc.type = idx % 2 === 0 ? 'sawtooth' : 'square';
+            osc.frequency.setValueAtTime(f, now);
+            osc.connect(masterGain);
+            osc.start(now);
+            osc.stop(now + duration);
+          });
+        } catch (err) {
+          // 忽略音訊播放錯誤
+        }
+      }
+
+      /**
+       * 24 秒違例歸零：高亢急促的雙音警報鈴聲（約 1.0 秒）
+       */
+      function playShotClockAlarm() {
+        if (state.isMuted) return;
+        unlockAudio();
+        if (!runtime.audioCtx) return;
+        try {
+          const ctx = runtime.audioCtx;
+          const now = ctx.currentTime;
+          const duration = 1.0;
+
+          const masterGain = ctx.createGain();
+          masterGain.gain.setValueAtTime(0.001, now);
+          masterGain.gain.exponentialRampToValueAtTime(0.38, now + 0.025);
+          masterGain.gain.setValueAtTime(0.38, now + duration - 0.08);
+          masterGain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+          const bandpass = ctx.createBiquadFilter();
+          bandpass.type = 'bandpass';
+          bandpass.frequency.setValueAtTime(1050, now);
+          bandpass.Q.setValueAtTime(1.1, now);
+
+          masterGain.connect(bandpass);
+          bandpass.connect(ctx.destination);
+
+          // 急促交替雙音（920Hz / 1240Hz）
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          osc1.type = 'square';
+          osc2.type = 'sawtooth';
+
+          const steps = 6;
+          const stepLen = duration / steps;
+          for (let i = 0; i < steps; i++) {
+            const t = now + i * stepLen;
+            const high = i % 2 === 0;
+            osc1.frequency.setValueAtTime(high ? 920 : 740, t);
+            osc2.frequency.setValueAtTime(high ? 1240 : 980, t);
+          }
+
+          osc1.connect(masterGain);
+          osc2.connect(masterGain);
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + duration);
+          osc2.stop(now + duration);
+        } catch (err) {
+          // 忽略音訊播放錯誤
+        }
+      }
+
+      function triggerVisualAlarm(type) {
+        if (type === 'main') {
+          clearTimeout(runtime.mainFlashTimer);
+          dom.appShell.classList.add('alarm-flash');
+          dom.mainClockBox.classList.add('alarm-flash');
+          runtime.mainFlashTimer = setTimeout(function () {
+            dom.appShell.classList.remove('alarm-flash');
+            dom.mainClockBox.classList.remove('alarm-flash');
+          }, 2200);
+        } else {
+          clearTimeout(runtime.shotFlashTimer);
+          dom.appShell.classList.add('alarm-flash');
+          dom.shotClockBox.classList.add('alarm-flash');
+          runtime.shotFlashTimer = setTimeout(function () {
+            dom.appShell.classList.remove('alarm-flash');
+            dom.shotClockBox.classList.remove('alarm-flash');
+          }, 1800);
+        }
+      }
+
+      // ======================================================================
+      // 5. 60fps 主循環（高精度更新 + 自動歸零偵測）
+      // ======================================================================
+      function tick(nowPerf) {
+        let liveMain = getLiveMainMs();
+        let liveShot = getLiveShotMs();
+
+        // 主計時歸零偵測
+        if (state.mainRunning && liveMain <= 0) {
+          state.mainRunning = false;
+          state.mainBaseMs = 0;
+          if (state.shotRunning) {
+            state.shotBaseMs = liveShot;
+            state.shotRunning = false;
+          }
+          liveMain = 0;
+          playGameHorn();
+          triggerVisualAlarm('main');
+          showToast('比賽時間歸零！', 'danger');
+          renderControls();
+          saveState();
+        }
+
+        // 24 秒進攻計時歸零偵測（自動暫停雙計時方便吹判）
+        if (state.shotRunning && liveShot <= 0) {
+          state.shotRunning = false;
+          state.shotBaseMs = 0;
+          if (state.mainRunning) {
+            state.mainBaseMs = liveMain;
+            state.mainRunning = false;
+          }
+          liveShot = 0;
+          playShotClockAlarm();
+          triggerVisualAlarm('shot');
+          showToast('24 秒進攻違例！已自動暫停計時', 'warning');
+          renderControls();
+          saveState();
+        }
+
+        // 更新主計時 LED 顯示與顏色（1 分鐘內切換 SS.d 並轉紅）
+        dom.mainClockDisplay.textContent = formatMainClock(liveMain);
+        if (liveMain < 60000) {
+          dom.mainClockDisplay.classList.remove('led-amber');
+          dom.mainClockDisplay.classList.add('led-red');
+        } else {
+          dom.mainClockDisplay.classList.remove('led-red');
+          dom.mainClockDisplay.classList.add('led-amber');
+        }
+
+        // 更新 24 秒 LED 顯示與顏色（5 秒以下切換 S.d 並轉亮紅）
+        dom.shotClockDisplay.textContent = formatShotClock(liveShot);
+        if (liveShot < 5000) {
+          dom.shotClockDisplay.classList.remove('led-orange');
+          dom.shotClockDisplay.classList.add('led-red');
+        } else {
+          dom.shotClockDisplay.classList.remove('led-red');
+          dom.shotClockDisplay.classList.add('led-orange');
+        }
+
+        // 計時進行中每秒自動存檔一次，防意外重整遺失秒數
+        if ((state.mainRunning || state.shotRunning) && nowPerf - runtime.lastSavedPerf >= 1000) {
+          runtime.lastSavedPerf = nowPerf;
+          saveState();
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      // ======================================================================
+      // 6. 介面渲染
+      // ======================================================================
+      function renderAll() {
+        dom.homeScoreDisplay.textContent = state.homeScore;
+        dom.guestScoreDisplay.textContent = state.guestScore;
+
+        dom.homeFoulsDisplay.textContent = state.homeFouls;
+        dom.guestFoulsDisplay.textContent = state.guestFouls;
+        dom.homeFoulsDisplay.classList.toggle('bonus-on', state.homeFouls >= 5);
+        dom.guestFoulsDisplay.classList.toggle('bonus-on', state.guestFouls >= 5);
+        dom.homeBonus.classList.toggle('hidden', state.homeFouls < 5);
+        dom.guestBonus.classList.toggle('hidden', state.guestFouls < 5);
+
+        if (document.activeElement !== dom.homeNameInput) dom.homeNameInput.value = state.homeName;
+        if (document.activeElement !== dom.guestNameInput) dom.guestNameInput.value = state.guestName;
+
+        dom.periodDisplay.textContent = PERIODS[state.periodIndex] || 'Q1';
+
+        const isHomePoss = state.possession === 'HOME';
+        dom.possLeft.classList.toggle('active', isHomePoss);
+        dom.possRight.classList.toggle('active', !isHomePoss);
+
+        dom.linkToggle.checked = state.isLinked;
+
+        // 音效與鎖定按鈕外觀
+        dom.muteIcon.innerHTML = state.isMuted ? ICON_SOUND_OFF : ICON_SOUND_ON;
+        dom.muteText.textContent = state.isMuted ? '靜音' : '音效';
+        dom.btnMute.classList.toggle('btn-sound-on', !state.isMuted);
+        dom.btnMute.classList.toggle('btn-sound-off', state.isMuted);
+
+        dom.lockIcon.innerHTML = state.isLocked ? ICON_LOCKED : ICON_UNLOCKED;
+        dom.lockText.textContent = state.isLocked ? '解鎖' : '鎖定';
+        dom.btnLock.classList.toggle('btn-active-amber', state.isLocked);
+        document.body.classList.toggle('is-locked', state.isLocked);
+
+        renderControls();
+      }
+
+      function renderControls() {
+        if (state.mainRunning) {
+          dom.btnMainToggle.textContent = '⏸ 暫停計時';
+          dom.btnMainToggle.className = 'ctrl-btn btn-pause';
+          dom.mainStatusText.textContent = '計時中';
+          dom.mainStatusText.classList.add('running');
+        } else {
+          dom.btnMainToggle.textContent = '▶ 開始計時';
+          dom.btnMainToggle.className = 'ctrl-btn btn-start';
+          dom.mainStatusText.textContent = '已暫停';
+          dom.mainStatusText.classList.remove('running');
+        }
+
+        if (state.shotRunning) {
+          dom.btnShotToggle.textContent = '24s 暫停';
+          dom.btnShotToggle.className = 'ctrl-btn btn-shot-pause';
+        } else {
+          dom.btnShotToggle.textContent = '24s 開始';
+          dom.btnShotToggle.className = 'ctrl-btn btn-shot-start';
+        }
+      }
+
+      function showToast(message, type) {
+        const el = document.createElement('div');
+        el.className = 'toast-item' + (type ? ' ' + type : '');
+        el.textContent = message;
+        dom.toastBox.appendChild(el);
+        requestAnimationFrame(function () { el.classList.add('show'); });
+        setTimeout(function () {
+          el.classList.remove('show');
+          setTimeout(function () { el.remove(); }, 220);
+        }, 2100);
+      }
+
+      // ======================================================================
+      // 7. 使用者互動指令（掛載至 window 供內聯事件呼叫）
+      // ======================================================================
+      window.handleAudioBannerClick = function () {
+        unlockAudio();
+        showToast('音效已啟用，倒數歸零將自動響鈴');
+      };
+
+      window.triggerManualBuzzer = function () {
+        unlockAudio();
+        if (state.isMuted) {
+          showToast('目前為靜音狀態，請先開啟音效', 'warning');
+          return;
+        }
+        playGameHorn();
+        triggerVisualAlarm('main');
+      };
+
+      window.toggleMute = function () {
+        unlockAudio();
+        state.isMuted = !state.isMuted;
+        renderAll();
+        saveState();
+        showToast(state.isMuted ? '已切換為靜音' : '已開啟響鈴音效');
+      };
+
+      window.toggleLock = function () {
+        state.isLocked = !state.isLocked;
+        renderAll();
+        showToast(state.isLocked ? '已鎖定按鍵（防誤觸展示模式）' : '已解除鎖定，可正常操作');
+      };
+
+      window.toggleWakeLock = async function () {
+        if (!('wakeLock' in navigator)) {
+          showToast('此瀏覽器不支援螢幕常亮 API', 'warning');
+          return;
+        }
+        if (runtime.wakeDesired) {
+          runtime.wakeDesired = false;
+          if (runtime.wakeLock) {
+            try { await runtime.wakeLock.release(); } catch (e) {}
+            runtime.wakeLock = null;
+          }
+          dom.wakeDot.classList.remove('on');
+          showToast('已關閉螢幕常亮');
+        } else {
+          runtime.wakeDesired = true;
+          try {
+            runtime.wakeLock = await navigator.wakeLock.request('screen');
+            dom.wakeDot.classList.add('on');
+            runtime.wakeLock.addEventListener('release', function () {
+              if (!runtime.wakeDesired) dom.wakeDot.classList.remove('on');
+            });
+            showToast('已開啟螢幕常亮（防止自動休眠）');
+          } catch (err) {
+            runtime.wakeDesired = false;
+            dom.wakeDot.classList.remove('on');
+            showToast('無法啟用螢幕常亮（請確認非低電量模式）', 'warning');
+          }
+        }
+      };
+
+      // 切換分頁回來後自動重新取得 Wake Lock
+      document.addEventListener('visibilitychange', async function () {
+        if (document.visibilityState === 'visible' && runtime.wakeDesired && 'wakeLock' in navigator) {
+          try {
+            runtime.wakeLock = await navigator.wakeLock.request('screen');
+            dom.wakeDot.classList.add('on');
+          } catch (e) {}
+        }
+      });
+
+      window.toggleFullscreen = function () {
+        const docEl = document.documentElement;
+        const reqFs = docEl.requestFullscreen || docEl.webkitRequestFullscreen;
+        const exitFs = document.exitFullscreen || document.webkitExitFullscreen;
+        const isFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+
+        if (isFs && exitFs) {
+          try { exitFs.call(document); } catch (e) {}
+          return;
+        }
+        if (reqFs) {
+          try {
+            const p = reqFs.call(docEl);
+            if (p && typeof p.catch === 'function') {
+              p.catch(toggleCompactFallback);
+            }
+          } catch (e) {
+            toggleCompactFallback();
+          }
+        } else {
+          toggleCompactFallback();
+        }
+      };
+
+      function toggleCompactFallback() {
+        state.isCompactMode = !state.isCompactMode;
+        document.body.classList.toggle('compact-mode', state.isCompactMode);
+        dom.fsText.textContent = state.isCompactMode ? '恢復' : '全螢幕';
+        if (state.isCompactMode) {
+          showToast('已切換極大化模式（iOS 可點分享→加入主畫面實現真正全螢幕）');
+        }
+      }
+
+      document.addEventListener('fullscreenchange', function () {
+        dom.fsText.textContent = document.fullscreenElement ? '退出' : '全螢幕';
+      });
+
+      // 主計時器 開始 / 暫停
+      window.toggleMainClock = function () {
+        if (state.isLocked) return;
+        unlockAudio();
+        const now = performance.now();
+        const liveMain = getLiveMainMs();
+        const liveShot = getLiveShotMs();
+
+        if (!state.mainRunning && liveMain <= 0) {
+          showToast('比賽時間已歸零，請先重置或設定時間', 'warning');
+          return;
+        }
+
+        if (state.mainRunning) {
+          state.mainBaseMs = liveMain;
+          state.mainRunning = false;
+          if (state.isLinked && state.shotRunning) {
+            state.shotBaseMs = liveShot;
+            state.shotRunning = false;
+          }
+        } else {
+          state.mainBaseMs = liveMain;
+          state.mainStartPerf = now;
+          state.mainRunning = true;
+          if (state.isLinked && liveShot > 0) {
+            state.shotBaseMs = liveShot;
+            state.shotStartPerf = now;
+            state.shotRunning = true;
+          }
+        }
+        renderControls();
+        saveState();
+      };
+
+      // 24 秒進攻計時 獨立 開始 / 暫停
+      window.toggleShotClock = function () {
+        if (state.isLocked) return;
+        unlockAudio();
+        const liveShot = getLiveShotMs();
+
+        if (!state.shotRunning && liveShot <= 0) {
+          showToast('24 秒已歸零，請先按「24 秒」或「14 秒」重置', 'warning');
+          return;
+        }
+
+        if (state.shotRunning) {
+          state.shotBaseMs = liveShot;
+          state.shotRunning = false;
+        } else {
+          state.shotBaseMs = liveShot;
+          state.shotStartPerf = performance.now();
+          state.shotRunning = true;
+        }
+        renderControls();
+        saveState();
+      };
+
+      // 快速重置 24 秒 / 14 秒
+      window.resetShotClock = function (seconds) {
+        if (state.isLocked) return;
+        unlockAudio();
+        const shouldKeepRunning = state.isLinked ? state.mainRunning : state.shotRunning;
+        state.shotBaseMs = seconds * 1000;
+        if (shouldKeepRunning) {
+          state.shotStartPerf = performance.now();
+          state.shotRunning = true;
+        } else {
+          state.shotRunning = false;
+        }
+        renderControls();
+        saveState();
+      };
+
+      // 24 秒微調 ±1s
+      window.nudgeShotClock = function (deltaSec) {
+        if (state.isLocked) return;
+        unlockAudio();
+        const nextMs = Math.max(0, Math.min(24000, getLiveShotMs() + deltaSec * 1000));
+        state.shotBaseMs = nextMs;
+        if (state.shotRunning) {
+          state.shotStartPerf = performance.now();
+          if (nextMs <= 0) state.shotRunning = false;
+        }
+        renderControls();
+        saveState();
+      };
+
+      // 主計時微調 ±1s
+      window.nudgeMainClock = function (deltaSec) {
+        if (state.isLocked) return;
+        unlockAudio();
+        const nextMs = Math.max(0, getLiveMainMs() + deltaSec * 1000);
+        state.mainBaseMs = nextMs;
+        if (state.mainRunning) {
+          state.mainStartPerf = performance.now();
+          if (nextMs <= 0) state.mainRunning = false;
+        }
+        renderControls();
+        saveState();
+      };
+
+      window.toggleLink = function (checked) {
+        state.isLinked = checked;
+        saveState();
+        showToast(checked ? '已開啟：主計時與 24 秒連動' : '已關閉：24 秒獨立控制');
+      };
+
+      // 分數、犯規、隊名、節次、球權
+      window.adjustScore = function (team, delta) {
+        if (state.isLocked) return;
+        unlockAudio();
+        if (team === 'home') state.homeScore = Math.max(0, state.homeScore + delta);
+        else state.guestScore = Math.max(0, state.guestScore + delta);
+        renderAll();
+        saveState();
+      };
+
+      window.adjustFouls = function (team, delta) {
+        if (state.isLocked) return;
+        unlockAudio();
+        if (team === 'home') state.homeFouls = Math.max(0, Math.min(99, state.homeFouls + delta));
+        else state.guestFouls = Math.max(0, Math.min(99, state.guestFouls + delta));
+        renderAll();
+        saveState();
+      };
+
+      window.updateTeamName = function (team, value) {
+        const clean = (value || '').trim() || (team === 'home' ? '主隊 HOME' : '客隊 GUEST');
+        if (team === 'home') state.homeName = clean;
+        else state.guestName = clean;
+        renderAll();
+        saveState();
+      };
+
+      window.changePeriod = function (delta) {
+        if (state.isLocked) return;
+        unlockAudio();
+        state.periodIndex = (state.periodIndex + delta + PERIODS.length) % PERIODS.length;
+        renderAll();
+        saveState();
+      };
+
+      window.togglePossession = function () {
+        if (state.isLocked) return;
+        unlockAudio();
+        state.possession = state.possession === 'HOME' ? 'GUEST' : 'HOME';
+        renderAll();
+        saveState();
+      };
+
+      // ======================================================================
+      // 8. 浮動視窗：設定時間與重置比賽
+      // ======================================================================
+      window.openSettingsModal = function () {
+        if (state.isLocked) return;
+        const totalSec = Math.ceil(state.configuredMainMs / 1000);
+        dom.inputMins.value = Math.floor(totalSec / 60);
+        dom.inputSecs.value = totalSec % 60;
+        document.getElementById('settingsModal').classList.add('open');
+      };
+
+      window.openResetModal = function () {
+        if (state.isLocked) return;
+        document.getElementById('resetModal').classList.add('open');
+      };
+
+      window.closeModal = function (id) {
+        document.getElementById(id).classList.remove('open');
+      };
+
+      window.handleBackdropClose = function (ev, id) {
+        if (ev.target && ev.target.id === id) {
+          closeModal(id);
+        }
+      };
+
+      window.applyPresetTime = function (mins, secs) {
+        dom.inputMins.value = mins;
+        dom.inputSecs.value = secs;
+        applyCustomTime();
+        closeModal('settingsModal');
+      };
+
+      window.applyCustomTime = function () {
+        const mins = Math.max(0, Math.min(99, parseInt(dom.inputMins.value, 10) || 0));
+        const secs = Math.max(0, Math.min(59, parseInt(dom.inputSecs.value, 10) || 0));
+        const totalMs = (mins * 60 + secs) * 1000;
+        if (totalMs <= 0) {
+          showToast('請設定大於 0 秒的時間', 'warning');
+          return;
+        }
+        state.configuredMainMs = totalMs;
+        state.mainBaseMs = totalMs;
+        state.mainRunning = false;
+        if (state.isLinked && state.shotRunning) {
+          state.shotBaseMs = getLiveShotMs();
+          state.shotRunning = false;
+        }
+        renderControls();
+        saveState();
+        showToast('比賽時間已設定為 ' + String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0'));
+      };
+
+      window.resetCurrentPeriodTime = function () {
+        state.mainBaseMs = state.configuredMainMs;
+        state.mainRunning = false;
+        if (state.isLinked && state.shotRunning) {
+          state.shotBaseMs = getLiveShotMs();
+          state.shotRunning = false;
+        }
+        renderControls();
+        saveState();
+        closeModal('settingsModal');
+        showToast('已重置本節時間');
+      };
+
+      window.clearBothFouls = function () {
+        state.homeFouls = 0;
+        state.guestFouls = 0;
+        renderAll();
+        saveState();
+        closeModal('settingsModal');
+        showToast('已清除雙方團隊犯規');
+      };
+
+      window.confirmResetMatch = function () {
+        state.mainRunning = false;
+        state.mainBaseMs = state.configuredMainMs;
+        state.shotRunning = false;
+        state.shotBaseMs = 24 * 1000;
+        state.periodIndex = 0;
+        state.homeScore = 0;
+        state.guestScore = 0;
+        state.homeFouls = 0;
+        state.guestFouls = 0;
+        state.possession = 'HOME';
+        renderAll();
+        saveState();
+        closeModal('resetModal');
+        showToast('已重置整場比賽數據');
+      };
+
+      // ======================================================================
+      // 9. 鍵盤快捷鍵與首次觸控自動解鎖音效
+      // ======================================================================
+      document.addEventListener('keydown', function (e) {
+        const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+
+        if (e.key === 'Escape') {
+          closeModal('settingsModal');
+          closeModal('resetModal');
+          return;
+        }
+
+        if (e.code === 'Space') {
+          e.preventDefault();
+          if (!state.isLocked) toggleMainClock();
+        } else if (e.key === 'r' || e.key === 'R') {
+          e.preventDefault();
+          if (!state.isLocked) resetShotClock(24);
+        } else if (e.key === 'e' || e.key === 'E') {
+          e.preventDefault();
+          if (!state.isLocked) resetShotClock(14);
+        } else if (e.key === 'b' || e.key === 'B') {
+          e.preventDefault();
+          triggerManualBuzzer();
+        }
+      });
+
+      // 首次觸控畫面任何位置自動喚醒 iOS AudioContext
+      document.addEventListener('pointerdown', function () {
+        if (!runtime.audioUnlocked) unlockAudio();
+      }, { once: true });
+
+      window.addEventListener('pagehide', saveState);
+      window.addEventListener('beforeunload', saveState);
+
+      // 啟動初始化
+      loadState();
+      renderAll();
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>
